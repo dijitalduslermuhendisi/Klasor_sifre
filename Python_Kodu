@@ -1,0 +1,312 @@
+import os
+import subprocess
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+import serial
+import serial.tools.list_ports
+
+# ================= AYARLAR =================
+VARSAYILAN_PORT = "COM5"
+BAUD_RATE = 9600
+
+RAR_YOLU = r"C:\Users\Casper\Desktop\Yeni klasör.rar"
+CIKARILACAK_KLASOR = r"C:\Users\Casper\Desktop\Yeni klasör"
+
+WINRAR_EXE = r"C:\Program Files\WinRAR\WinRAR.exe"
+if not os.path.exists(WINRAR_EXE):
+    WINRAR_EXE = r"C:\Program Files (x86)\WinRAR\WinRAR.exe"
+
+# Modern Renk Paleti (Dark Theme)
+BG_ANA = "#0F172A"
+BG_KART = "#1E293B"
+YAZI_ANA = "#F8FAFC"
+YAZI_ALT = "#94A3B8"
+RENK_BEKLEME = "#38BDF8"
+RENK_BASARI = "#10B981"
+RENK_HATA = "#EF4444"
+RENK_UYARI = "#F59E0B"
+# ===========================================
+
+
+class RFIDKilitUygulamasi:
+
+    def __init__(self, root):
+        self.root = root
+        self.root.title("RFID Güvenlik Kilidi")
+        self.root.geometry("380x300")
+        self.root.resizable(False, False)
+        self.root.configure(bg=BG_ANA)
+
+        self.pencere_ortala(380, 300)
+
+        self.ser = None
+        self.dinleniyor = False
+
+        self.arayuz_olustur()
+        self.portlari_guncelle()
+
+        # Başlangıçta porta bağlanmayı dene
+        self.root.after(300, self.baglan)
+        self.root.protocol("WM_DELETE_WINDOW", self.kapat)
+
+    def pencere_ortala(self, w, h):
+        ekran_w = self.root.winfo_screenwidth()
+        ekran_h = self.root.winfo_screenheight()
+        x = (ekran_w // 2) - (w // 2)
+        y = (ekran_h // 2) - (h // 2)
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+
+    def arayuz_olustur(self):
+        ust_frame = tk.Frame(self.root, bg=BG_ANA)
+        ust_frame.pack(fill="x", padx=20, pady=(15, 10))
+
+        tk.Label(
+            ust_frame,
+            text="PORT:",
+            bg=BG_ANA,
+            fg=YAZI_ALT,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+
+        self.port_combo = ttk.Combobox(
+            ust_frame, width=10, state="readonly", font=("Segoe UI", 9)
+        )
+        self.port_combo.pack(side="left", padx=(6, 6))
+
+        self.btn_baglan = tk.Button(
+            ust_frame,
+            text="Bağlan",
+            command=self.baglan,
+            bg="#334155",
+            fg=YAZI_ANA,
+            activebackground="#475569",
+            activeforeground=YAZI_ANA,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            cursor="hand2",
+        )
+        self.btn_baglan.pack(side="left")
+
+        btn_yenile = tk.Button(
+            ust_frame,
+            text="↻",
+            command=self.portlari_guncelle,
+            bg=BG_ANA,
+            fg=YAZI_ALT,
+            activebackground=BG_KART,
+            activeforeground=YAZI_ANA,
+            relief="flat",
+            font=("Segoe UI", 11, "bold"),
+            cursor="hand2",
+        )
+        btn_yenile.pack(side="left", padx=4)
+
+        # Durum Kartı
+        self.kart_frame = tk.Frame(
+            self.root,
+            bg=BG_KART,
+            highlightbackground="#334155",
+            highlightthickness=1,
+        )
+        self.kart_frame.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+
+        self.canvas = tk.Canvas(
+            self.kart_frame,
+            width=76,
+            height=76,
+            bg=BG_KART,
+            highlightthickness=0,
+        )
+        self.canvas.pack(pady=(22, 10))
+        self.daire = self.canvas.create_oval(
+            8, 8, 68, 68, outline=RENK_UYARI, width=3, fill="#0F172A"
+        )
+        self.ikon_yazi = self.canvas.create_text(
+            38,
+            38,
+            text="...",
+            fill=RENK_UYARI,
+            font=("Segoe UI", 18, "bold"),
+        )
+
+        self.lbl_baslik = tk.Label(
+            self.kart_frame,
+            text="Başlatılıyor...",
+            bg=BG_KART,
+            fg=YAZI_ANA,
+            font=("Segoe UI", 13, "bold"),
+        )
+        self.lbl_baslik.pack()
+
+        self.lbl_alt = tk.Label(
+            self.kart_frame,
+            text="Cihaz bağlantısı kontrol ediliyor",
+            bg=BG_KART,
+            fg=YAZI_ALT,
+            font=("Segoe UI", 9),
+            wraplength=300,
+        )
+        self.lbl_alt.pack(pady=(4, 15))
+
+    def durum_guncelle(self, ikon, baslik, alt_yazi, renk):
+        self.canvas.itemconfig(self.daire, outline=renk)
+        self.canvas.itemconfig(self.ikon_yazi, text=ikon, fill=renk)
+        self.lbl_baslik.config(text=baslik, fg=YAZI_ANA)
+        self.lbl_alt.config(text=alt_yazi)
+
+    def portlari_guncelle(self):
+        portlar = [p.device for p in serial.tools.list_ports.comports()]
+        self.port_combo["values"] = portlar
+        if VARSAYILAN_PORT in portlar:
+            self.port_combo.set(VARSAYILAN_PORT)
+        elif portlar:
+            self.port_combo.current(0)
+        else:
+            self.port_combo.set("")
+
+    def baglan(self):
+        self.dinleniyor = False
+        if self.ser and self.ser.is_open:
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+
+        secili_port = self.port_combo.get()
+        if not secili_port:
+            self.durum_guncelle(
+                "!",
+                "Cihaz Bulunamadı",
+                "NodeMCU USB bağlantısını kontrol edin.",
+                RENK_UYARI,
+            )
+            return
+
+        try:
+            self.ser = serial.Serial(secili_port, BAUD_RATE, timeout=0.5)
+            self.dinleniyor = True
+            self.durum_guncelle(
+                "📡",
+                "Kart Bekleniyor",
+                f"{secili_port} aktif. Kartınızı okuyucuya yaklaştırın.",
+                RENK_BEKLEME,
+            )
+            threading.Thread(target=self.seri_dinle, daemon=True).start()
+        except Exception:
+            self.durum_guncelle(
+                "✕",
+                "Bağlantı Hatası",
+                f"{secili_port} meşgul veya erişilemiyor.",
+                RENK_HATA,
+            )
+
+    def seri_dinle(self):
+        while self.dinleniyor and self.ser and self.ser.is_open:
+            try:
+                if self.ser.in_waiting > 0:
+                    gelen = (
+                        self.ser.readline()
+                        .decode("utf-8", errors="ignore")
+                        .strip()
+                    )
+
+                    if gelen.startswith("KEY:"):
+                        gecici_sifre = gelen.replace("KEY:", "").strip()
+                        self.root.after(0, self.dosya_ac, gecici_sifre)
+                    elif gelen == "ERR:YETKISIZ_KART":
+                        self.root.after(
+                            0,
+                            lambda: self.durum_guncelle(
+                                "✕",
+                                "Erişim Reddedildi!",
+                                "Tanımsız RFID kart okutuldu.",
+                                RENK_HATA,
+                            ),
+                        )
+                        self.root.after(2500, self.bekleme_moduna_don)
+            except Exception:
+                if self.dinleniyor:
+                    self.root.after(
+                        0,
+                        lambda: self.durum_guncelle(
+                            "!",
+                            "Bağlantı Koptu",
+                            "USB bağlantısı kesildi.",
+                            RENK_UYARI,
+                        ),
+                    )
+                break
+            time.sleep(0.05)
+
+    def dosya_ac(self, sifre):
+        self.durum_guncelle(
+            "✓",
+            "Erişim Onaylandı",
+            "Şifre çözülüyor ve klasör açılıyor...",
+            RENK_BASARI,
+        )
+
+        def islem(parola):
+            try:
+                if not os.path.exists(RAR_YOLU):
+                    self.root.after(
+                        0,
+                        lambda: self.durum_guncelle(
+                            "!",
+                            "Dosya Bulunamadı",
+                            "Hedef .rar dosyası masaüstünde yok.",
+                            RENK_UYARI,
+                        ),
+                    )
+                    return
+
+                komut = [
+                    WINRAR_EXE,
+                    "x",
+                    f"-p{parola}",
+                    "-y",
+                    "-ibck",
+                    RAR_YOLU,
+                    CIKARILACAK_KLASOR + "\\",
+                ]
+                subprocess.run(
+                    komut, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+
+                if os.path.exists(CIKARILACAK_KLASOR):
+                    os.startfile(CIKARILACAK_KLASOR)
+
+                self.root.after(2500, self.bekleme_moduna_don)
+            finally:
+                parola = None  # Şifreyi bellekten sıfırla
+
+        # Şifreyi thread içine parametre olarak güvenle geçiriyoruz
+        threading.Thread(target=islem, args=(sifre,), daemon=True).start()
+
+    def bekleme_moduna_don(self):
+        if self.dinleniyor and self.ser and self.ser.is_open:
+            port = self.port_combo.get()
+            self.durum_guncelle(
+                "📡",
+                "Kart Bekleniyor",
+                f"{port} aktif. Kartınızı okuyucuya yaklaştırın.",
+                RENK_BEKLEME,
+            )
+
+    def kapat(self):
+        self.dinleniyor = False
+        if self.ser and self.ser.is_open:
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = RFIDKilitUygulamasi(root)
+    root.mainloop()
