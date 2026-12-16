@@ -1,0 +1,43 @@
+#include <SPI.h>
+#include <MFRC522.h>
+
+#define SS_PIN  D8
+#define RST_PIN D3
+
+MFRC522 rfid(SS_PIN, RST_PIN);
+
+// GÜVENLİK BİLGİLERİ SADECE MİKRODENETLEYİCİ İÇİNDE SAKLANIR
+const String YETKILI_UID = "RFID Okutunca Gelen Numara";
+const String GIZLI_SIFRE = "Sifrenizi Girin"; 
+
+void setup() {
+  Serial.begin(9600);
+  SPI.begin();
+  rfid.PCD_Init();
+}
+
+void loop() {
+  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
+    delay(50);
+    return;
+  }
+
+  String uidStr = "";
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    uidStr += String(rfid.uid.uidByte[i] < 0x10 ? "0" : "");
+    uidStr += String(rfid.uid.uidByte[i], HEX);
+  }
+  uidStr.toUpperCase();
+
+  // Kart doğru mu kontrolü doğrudan donanımda yapılır
+  if (uidStr == YETKILI_UID) {
+    // Bilgisayara özel komutla şifreyi tek seferlik gönder
+    Serial.println("KEY:" + GIZLI_SIFRE);
+  } else {
+    Serial.println("ERR:YETKISIZ_KART");
+  }
+
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+  delay(2000);
+}
